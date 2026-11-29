@@ -4,7 +4,13 @@
 
 Analysis of the 5 August 2025 wildfire in the Corbières (Aude, France) with **Google Earth Engine**: burn severity (dNBR, Sentinel-2), comparison with an independent product (MODIS MCD64A1), then vegetation recovery monitoring and land-cover classification.
 
-> Personal project in progress. Scripts 1 and 2 are complete; script 3 is coming.
+> Personal project. All three scripts are complete.
+
+## At a glance
+
+- **Burned area**: 14,200 ha detected by Sentinel-2, consistent with MODIS (Dice 0.83).
+- **Recovery**: one year later, lightly burned areas have regained 85% of their NDVI; moderately to severely burned areas, about 30%.
+- **What burned**: forest burned most severely (80% of burned forest in high severity), garrigue most widely. **Vineyards** burned at only 8% within the area the fire could reach, against 28% on average.
 
 ![Cleaned severity classes](docs/img/02_classes_nettoyees.png)
 
@@ -30,7 +36,7 @@ This fire was chosen because it is recent, large, well documented and covered by
 |---|---|---|
 | `01_aude_dnbr.js` | Area and severity: dNBR, cleaning, MODIS comparison | ✅ Done |
 | `02_aude_ndvi.js` | Vegetation recovery by severity (NDVI time series) | ✅ Done |
-| `03_aude_rf.js` | Land cover (Random Forest) and accuracy assessment | ⏳ Coming |
+| `03_aude_rf.js` | What burned: land cover (Random Forest) × severity | ✅ Done |
 
 ---
 
@@ -42,6 +48,8 @@ This fire was chosen because it is recent, large, well documented and covered by
 | MODIS Burned Area v6.1 | [`MODIS/061/MCD64A1`](https://developers.google.com/earth-engine/datasets/catalog/MODIS_061_MCD64A1) | 500 m | Independent reference (script 1) |
 | Cloud Score+ | [`GOOGLE/CLOUD_SCORE_PLUS/V1/S2_HARMONIZED`](https://developers.google.com/earth-engine/datasets/catalog/GOOGLE_CLOUD_SCORE_PLUS_V1_S2_HARMONIZED) | 10 m | Cloud mask (script 2) |
 | ESA WorldCover 2021 | [`ESA/WorldCover/v200`](https://developers.google.com/earth-engine/datasets/catalog/ESA_WorldCover_v200) | 10 m | Natural vegetation (script 2) |
+| SRTM | [`USGS/SRTMGL1_003`](https://developers.google.com/earth-engine/datasets/catalog/USGS_SRTMGL1_003) | 30 m | Elevation and slope (script 3) |
+| RPG (IGN) | [Géoportail](https://www.geoportail.gouv.fr) | parcel | Checking vineyard and cropland points (script 3) |
 
 **Study area**: rectangle `[2.58, 42.93, 2.94, 43.15]` (WGS84), adjusted to contain the whole burn scar and exclude the Bages-Sigean lagoon.
 
@@ -158,6 +166,70 @@ The gap with the official figure is expected: the official perimeter includes un
 
 ---
 
+## Script 3 — What burned
+
+### Method
+
+1. **Pre-fire land cover** in 5 classes: forest, garrigue / maquis, vineyards, cropland / fallow, built-up / bare soil.
+2. **Predictors**: two pre-fire Sentinel-2 composites (spring: April–May 2025; summer: July 2025), 9 bands + NDVI each, Cloud Score+ mask, plus elevation and slope (22 variables). Vineyards and cropland change a lot between the two seasons; garrigue and forest very little.
+3. **Training points**: 211 points photo-interpreted on the Sentinel-2 composites (not on the Google basemap, which postdates the fire), spread over the whole area, one point per parcel. Forest and garrigue checked with NDVI and the visible bands; **vineyards and cropland checked against the French parcel register (RPG)**. Two conflicting points (a vineyard label and a cropland label on the same pixel) were removed: 209 points remain. The points were frozen before the final evaluation.
+4. **Random Forest** (200 trees), assessed by **5-fold cross-validation**: each point is predicted once by a model that has not seen it. The final map comes from a model trained on all points.
+5. **Cross-tabulation** with the cleaned severity classes from script 1.
+6. **Did the fire "choose"?** What burned is compared with what was available around it: the burned area plus a 1 km unburned ring.
+
+### Accuracy
+
+**Overall accuracy 0.78; kappa 0.72** over the 209 points (about ±6 points).
+
+A single 70/30 split gave between 75% and 94% depending on the draw: with about 200 points this figure depends too much on chance, hence cross-validation.
+
+| Class | Producer's accuracy | User's accuracy |
+|---|---|---|
+| Forest | 95% | 97% |
+| Garrigue | 88% | 78% |
+| Vineyards | 71% | 71% |
+| Cropland | 60% | 60% |
+| Built-up / bare soil | 78% | 86% |
+
+Forest and garrigue separate well. Errors come mostly from the agricultural classes: vineyards and cropland (18 points), cropland and built-up / bare soil (14 points). Fodder crops that stay green in summer (alfalfa) look like vineyards; stubble and ploughed fields look like bare soil.
+
+The most useful variables are the summer bands (red B4, red-edge B5, NDVI, SWIR B12); elevation and slope matter less.
+
+![Pre-fire land cover](docs/img/07_occupation_sol.png)
+
+### Land cover × severity (ha)
+
+| Land cover | Low | Moderate-low | Moderate-high | High | **Total** |
+|---|---|---|---|---|---|
+| Forest | 322 | 207 | 543 | **4,347** | **5,420** |
+| Garrigue | 1,838 | 1,021 | 2,099 | 1,470 | **6,428** |
+| Cropland | 1,894 | 265 | 13 | 0 | **2,172** |
+| Vineyards | 122 | 22 | 4 | 0 | **148** |
+| Built-up / bare soil | 26 | 1 | 0 | 0 | **27** |
+| **Total** | 4,202 | 1,516 | 2,658 | 5,817 | **14,194** |
+
+- **Forest burned most severely**: 80% of burned forest is in high severity, against 23% for garrigue. Corbières forests are mostly Aleppo pine, prone to crown fires; the absolute-dNBR bias (see Limitations) may also contribute.
+- **Burned cropland and built-up** areas are almost all low severity: these are mostly the agricultural false positives (harvests) identified in script 1.
+
+### Did the fire avoid some land covers?
+
+Reachable area = burned area + 1 km unburned ring (50,298 ha).
+
+| Class | Burned (ha) | Reachable (ha) | **Burn rate** |
+|---|---|---|---|
+| Garrigue | 6,428 | 19,060 | **34%** |
+| Forest | 5,420 | 19,811 | **27%** |
+| Cropland | 2,172 | 8,945 | **24%** |
+| Vineyards | 148 | 1,750 | **8%** |
+| Built-up / bare soil | 27 | 733 | **4%** |
+| **All** | 14,194 | 50,298 | **28%** |
+
+**Vineyards burned three times less than average.** Keeping only moderate and high severities (9,992 ha, without the agricultural false positives), vineyards make up 0.3% of the burned area, against 3.5% of the reachable area. The result is **stable**: over five runs (successive versions of the points, different splits), the vineyard burn rate stayed between 8 and 10%, and the share of burned forest in high severity between 78 and 81%. Since 29% of vineyards are misclassified (mostly as cropland), vineyard area is underestimated; the burn rate still holds if this error is the same inside and outside the fire.
+
+This connects with the public debate after the fire about vineyards acting as firebreaks in the Corbières, and about vineyard decline. It is, however, a correlation: these data cannot separate the effect of the vines themselves (little fuel) from that of firefighting (accessible vineyards also serve as control lines).
+
+---
+
 ## Limitations
 
 - **USGS thresholds**: calibrated for North American forests. In a Mediterranean agricultural landscape, the 0.10 threshold also captures changes unrelated to fire.
@@ -168,13 +240,16 @@ The gap with the official figure is expected: the official perimeter includes un
 - **Absolute dNBR**: it depends on the starting vegetation. RdNBR (relative dNBR, Miller and Thode, 2007) would correct this bias; it is a possible improvement.
 - **NDVI ≠ ecosystem**: after a fire, grasses and resprouting shrubs green up quickly. NDVI back to normal does not mean the forest has come back.
 - **Class 1 recovery rate**: the pre/post difference is small there, so the denominator is too; the 85% figure is sensitive to noise (around ±10 points). The trend still holds.
+- **Classification validation**: cross-validation over 209 points, but these points are close to one another; a spatial validation (separate test zones) would give a more cautious accuracy. The points were corrected with the RPG and then frozen; they were not changed in light of the results.
+- **1 km ring**: it also surrounds the small scattered patches (often false positives), which enlarges it (36,000 ha). Computing it around the main burn scar only would refine the comparison.
+- **Vineyards as firebreaks**: correlation, not causation (see script 3). Wind and firefighting strategy were not taken into account.
 
 ---
 
 ## Reproducing the analysis
 
 1. Open the [Google Earth Engine Code Editor](https://code.earthengine.google.com) (GEE account required).
-2. Paste the content of `scripts/01_aude_dnbr.js` (or `scripts/02_aude_ndvi.js`) into a new script and click **Run**. Script 2 is self-contained; its charts take 1 to 3 minutes to appear.
+2. Paste the content of a script from `scripts/` into a new script and click **Run**. Each script is self-contained. Script 2's charts and script 3's tables take 1 to 3 minutes to appear. Script 3 includes its 209 training points.
 3. Results are printed in the **Console** tab; layers are in **Layers**. A chart's ↗ button lets you download it as PNG or CSV.
 4. To get the rasters (Lambert-93, 20 m), start the exports from the **Tasks** tab: they are saved to the Google Drive folder `GEE_Aude_irem`.
 
@@ -188,7 +263,8 @@ Code comments and layer names are in French.
 ├── LICENSE
 ├── scripts/
 │   ├── 01_aude_dnbr.js
-│   └── 02_aude_ndvi.js
+│   ├── 02_aude_ndvi.js
+│   └── 03_aude_rf.js
 └── docs/
     └── img/
         ├── 01_swir_apres.png
@@ -196,7 +272,8 @@ Code comments and layer names are in French.
         ├── 03_comparaison_modis.png
         ├── 04_s2_seul_sources.png
         ├── 05_ndvi_mensuel.png
-        └── 06_ecart_temoin.png
+        ├── 06_ecart_temoin.png
+        └── 07_occupation_sol.png
 ```
 
 ---
@@ -212,6 +289,9 @@ Code comments and layer names are in French.
 - [Copernicus — Burn scar in the Aude region](https://eu-space.europa.eu/components/earth-observation-copernicus/image-of-day/burn-scar-aude-region-france)
 - [Copernicus — Wildfire near Bizanet](https://eu-space.europa.eu/components/earth-observation-copernicus/image-of-day/wildfire-near-bizanet-france)
 - [Reporterre — Après 23 jours, l'incendie dans l'Aude est éteint](https://reporterre.net/Apres-23-jours-l-incendie-dans-l-Aude-est-eteint)
+- Breiman, L. (2001). *Random Forests.* Machine Learning, 45, 5–32.
+- [Blick — La vigne, un coupe-feu naturel qui s'estompe dans les Corbières](https://www.blick.ch/fr/lifestyle/food/vin/la-vigne-un-coupe-feu-naturel-qui-sestompe-dans-les-corbieres-id21158423.html)
+- [Registre parcellaire graphique (RPG) — IGN / ASP](https://geoservices.ign.fr/rpg)
 
 ---
 

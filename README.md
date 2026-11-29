@@ -4,7 +4,13 @@
 
 Analyse de l'incendie du 5 août 2025 dans les Corbières (Aude) avec **Google Earth Engine** : sévérité du brûlage (dNBR, Sentinel-2), comparaison avec un produit indépendant (MODIS MCD64A1), puis suivi de la reprise de la végétation et classification de l'occupation du sol.
 
-> Projet personnel en cours. Les scripts 1 et 2 sont terminés ; le script 3 est à venir.
+> Projet personnel. Les trois scripts sont terminés.
+
+## En bref
+
+- **Surface brûlée** : 14 200 ha détectés par Sentinel-2, en accord avec MODIS (Dice 0,83).
+- **Reprise** : un an après, les zones peu brûlées ont retrouvé 85 % de leur NDVI ; les zones moyennement à fortement brûlées, environ 30 %.
+- **Ce qui a brûlé** : la forêt a brûlé le plus fort (80 % de la forêt brûlée en sévérité forte), la garrigue le plus largement. Les **vignes** n'ont brûlé qu'à 8 % dans la zone que le feu pouvait atteindre, contre 28 % en moyenne.
 
 ![Classes de sévérité nettoyées](docs/img/02_classes_nettoyees.png)
 
@@ -30,7 +36,7 @@ Ce feu a été choisi parce qu'il est récent, grand, bien documenté et couvert
 |---|---|---|
 | `01_aude_dnbr.js` | Surface et sévérité : dNBR, nettoyage, comparaison MODIS | ✅ Terminé |
 | `02_aude_ndvi.js` | Reprise de la végétation selon la sévérité (série NDVI) | ✅ Terminé |
-| `03_aude_rf.js` | Occupation du sol (Random Forest) et évaluation de la précision | ⏳ À venir |
+| `03_aude_rf.js` | Ce qui a brûlé : occupation du sol (Random Forest) × sévérité | ✅ Terminé |
 
 ---
 
@@ -42,6 +48,8 @@ Ce feu a été choisi parce qu'il est récent, grand, bien documenté et couvert
 | MODIS Burned Area v6.1 | [`MODIS/061/MCD64A1`](https://developers.google.com/earth-engine/datasets/catalog/MODIS_061_MCD64A1) | 500 m | Référence indépendante (script 1) |
 | Cloud Score+ | [`GOOGLE/CLOUD_SCORE_PLUS/V1/S2_HARMONIZED`](https://developers.google.com/earth-engine/datasets/catalog/GOOGLE_CLOUD_SCORE_PLUS_V1_S2_HARMONIZED) | 10 m | Masque nuages (script 2) |
 | ESA WorldCover 2021 | [`ESA/WorldCover/v200`](https://developers.google.com/earth-engine/datasets/catalog/ESA_WorldCover_v200) | 10 m | Végétation naturelle (script 2) |
+| SRTM | [`USGS/SRTMGL1_003`](https://developers.google.com/earth-engine/datasets/catalog/USGS_SRTMGL1_003) | 30 m | Altitude et pente (script 3) |
+| RPG (IGN) | [Géoportail](https://www.geoportail.gouv.fr) | parcelle | Vérification des points vignes et cultures (script 3) |
 
 **Zone d'étude** : rectangle `[2.58, 42.93, 2.94, 43.15]` (WGS84), ajusté pour contenir toute la cicatrice et exclure l'étang de Bages-Sigean.
 
@@ -158,6 +166,70 @@ L'écart avec le chiffre officiel est attendu : le périmètre officiel inclut l
 
 ---
 
+## Script 3 — Ce qui a brûlé
+
+### Méthode
+
+1. **Occupation du sol avant le feu** en 5 classes : forêt, garrigue / maquis, vignes, cultures / friches, bâti / sol nu.
+2. **Prédicteurs** : deux composites Sentinel-2 avant le feu (printemps : avril–mai 2025 ; été : juillet 2025), 9 bandes + NDVI chacun, masque Cloud Score+, plus l'altitude et la pente (22 variables). Vignes et cultures changent beaucoup entre les deux saisons, la garrigue et la forêt très peu.
+3. **Points d'entraînement** : 211 points photo-interprétés sur les composites Sentinel-2 (pas sur le fond Google, postérieur au feu), répartis sur toute la zone, un seul point par parcelle. Forêt et garrigue contrôlées au NDVI et aux bandes visibles ; **vignes et cultures vérifiées avec le Registre parcellaire graphique (RPG)**. Deux points en conflit (une étiquette vignes et une étiquette cultures sur le même pixel) ont été retirés : 209 points restent. Les points ont été figés avant l'évaluation finale.
+4. **Random Forest** (200 arbres), évalué par **validation croisée en 5 plis** : chaque point est prédit une fois par un modèle qui ne l'a pas vu. La carte finale vient d'un modèle entraîné sur tous les points.
+5. **Croisement** avec les classes de sévérité nettoyées du script 1.
+6. **Le feu a-t-il « choisi » ?** On compare ce qui a brûlé à ce qui était disponible autour : la surface brûlée plus une couronne non brûlée de 1 km.
+
+### Précision
+
+**Précision globale 0,78 ; kappa 0,72** sur les 209 points (environ ±6 points).
+
+Un seul partage 70/30 donnait, selon le tirage, entre 75 % et 94 % : avec environ 200 points, ce chiffre dépend trop du hasard, d'où la validation croisée.
+
+| Classe | Précision producteur | Précision utilisateur |
+|---|---|---|
+| Forêt | 95 % | 97 % |
+| Garrigue | 88 % | 78 % |
+| Vignes | 71 % | 71 % |
+| Cultures | 60 % | 60 % |
+| Bâti / sol nu | 78 % | 86 % |
+
+La forêt et la garrigue se séparent bien. Les erreurs viennent surtout des classes agricoles : vignes et cultures (18 points), cultures et bâti / sol nu (14 points). Les fourrages verts en été (luzerne) ressemblent aux vignes ; les chaumes et labours, aux sols nus.
+
+Les variables les plus utiles sont les bandes d'été (rouge B4, red-edge B5, NDVI, SWIR B12) ; altitude et pente comptent moins.
+
+![Occupation du sol avant le feu](docs/img/07_occupation_sol.png)
+
+### Occupation du sol × sévérité (ha)
+
+| Occupation | Faible | Modérée-faible | Modérée-forte | Forte | **Total** |
+|---|---|---|---|---|---|
+| Forêt | 322 | 207 | 543 | **4 347** | **5 420** |
+| Garrigue | 1 838 | 1 021 | 2 099 | 1 470 | **6 428** |
+| Cultures | 1 894 | 265 | 13 | 0 | **2 172** |
+| Vignes | 122 | 22 | 4 | 0 | **148** |
+| Bâti / sol nu | 26 | 1 | 0 | 0 | **27** |
+| **Total** | 4 202 | 1 516 | 2 658 | 5 817 | **14 194** |
+
+- **La forêt a brûlé le plus fort** : 80 % de la forêt brûlée est en sévérité forte, contre 23 % pour la garrigue. Les forêts des Corbières sont surtout des pins d'Alep, sujets aux feux de cimes ; le biais du dNBR absolu (voir Limites) peut aussi y contribuer.
+- **Cultures et bâti** brûlés sont presque tous en sévérité faible : il s'agit surtout des faux positifs agricoles (moissons) identifiés au script 1.
+
+### Le feu a-t-il évité certaines occupations ?
+
+Zone atteignable = surface brûlée + couronne non brûlée de 1 km (50 298 ha).
+
+| Classe | Brûlé (ha) | Atteignable (ha) | **Taux de brûlage** |
+|---|---|---|---|
+| Garrigue | 6 428 | 19 060 | **34 %** |
+| Forêt | 5 420 | 19 811 | **27 %** |
+| Cultures | 2 172 | 8 945 | **24 %** |
+| Vignes | 148 | 1 750 | **8 %** |
+| Bâti / sol nu | 27 | 733 | **4 %** |
+| **Ensemble** | 14 194 | 50 298 | **28 %** |
+
+**Les vignes ont brûlé trois fois moins que la moyenne.** En ne gardant que les sévérités modérée et forte (9 992 ha, sans les faux positifs agricoles), les vignes y représentent 0,3 % de la surface brûlée, contre 3,5 % de la zone atteignable. Ce résultat est **stable** : sur cinq exécutions (versions successives des points, partages différents), le taux de brûlage des vignes est resté entre 8 et 10 %, et la part de forêt brûlée en sévérité forte entre 78 et 81 %. Comme 29 % des vignes sont mal classées (surtout en cultures), la surface de vignes est sous-estimée ; le taux de brûlage reste valable si cette erreur est la même dans et hors du feu.
+
+Il rejoint le débat public après l'incendie sur le rôle de la vigne comme coupe-feu dans les Corbières, et sur le recul du vignoble. Il s'agit cependant d'une corrélation : ces données ne permettent pas de distinguer l'effet de la vigne elle-même (peu de combustible) de celui de la lutte (les vignes, accessibles, servent aussi de lignes d'appui).
+
+---
+
 ## Limites
 
 - **Seuils USGS** : calibrés pour des forêts nord-américaines. En contexte méditerranéen agricole, le seuil de 0,10 capte aussi des changements non liés au feu.
@@ -168,13 +240,16 @@ L'écart avec le chiffre officiel est attendu : le périmètre officiel inclut l
 - **dNBR absolu** : il dépend de la végétation de départ. Le RdNBR (dNBR relatif, Miller et Thode, 2007) corrigerait ce biais ; c'est une piste d'amélioration.
 - **NDVI ≠ écosystème** : après un feu, herbacées et arbustes qui rejettent de souche reverdissent vite. Un NDVI revenu à la normale ne signifie pas que la forêt est revenue.
 - **Taux de reprise de la classe 1** : l'écart avant/après y est faible, donc le dénominateur aussi ; le chiffre de 85 % est sensible au bruit (de l'ordre de ±10 points). La tendance reste valable.
+- **Validation de la classification** : validation croisée sur 209 points, mais ces points sont voisins les uns des autres ; une validation spatiale (zones de test séparées) donnerait une précision plus prudente. Les points ont été corrigés à l'aide du RPG puis figés ; ils n'ont plus été modifiés au vu des résultats.
+- **Couronne de 1 km** : elle entoure aussi les petites taches dispersées (souvent des faux positifs), ce qui l'élargit (36 000 ha). La calculer autour de la seule cicatrice principale affinerait la comparaison.
+- **Vignes et coupe-feu** : corrélation, pas causalité (voir script 3). Le vent et la stratégie de lutte n'ont pas été pris en compte.
 
 ---
 
 ## Reproduire l'analyse
 
 1. Ouvrir le [Code Editor de Google Earth Engine](https://code.earthengine.google.com) (compte GEE requis).
-2. Copier le contenu de `scripts/01_aude_dnbr.js` (ou `scripts/02_aude_ndvi.js`) dans un nouveau script et cliquer sur **Run**. Le script 2 est autonome ; ses graphiques mettent 1 à 3 minutes à s'afficher.
+2. Copier le contenu d'un script de `scripts/` dans un nouveau script et cliquer sur **Run**. Chaque script est autonome. Les graphiques du script 2 et les tableaux du script 3 mettent 1 à 3 minutes à s'afficher. Le script 3 contient ses 209 points d'entraînement.
 3. Les résultats s'affichent dans l'onglet **Console** ; les couches dans **Layers**. Le bouton ↗ d'un graphique permet de le télécharger en PNG ou CSV.
 4. Pour récupérer les rasters (Lambert-93, 20 m), lancer les exports depuis l'onglet **Tasks** : ils sont enregistrés dans le dossier Google Drive `GEE_Aude_irem`.
 
@@ -186,7 +261,8 @@ L'écart avec le chiffre officiel est attendu : le périmètre officiel inclut l
 ├── LICENSE
 ├── scripts/
 │   ├── 01_aude_dnbr.js
-│   └── 02_aude_ndvi.js
+│   ├── 02_aude_ndvi.js
+│   └── 03_aude_rf.js
 └── docs/
     └── img/
         ├── 01_swir_apres.png
@@ -194,7 +270,8 @@ L'écart avec le chiffre officiel est attendu : le périmètre officiel inclut l
         ├── 03_comparaison_modis.png
         ├── 04_s2_seul_sources.png
         ├── 05_ndvi_mensuel.png
-        └── 06_ecart_temoin.png
+        ├── 06_ecart_temoin.png
+        └── 07_occupation_sol.png
 ```
 
 ---
@@ -210,6 +287,9 @@ L'écart avec le chiffre officiel est attendu : le périmètre officiel inclut l
 - [Copernicus — Burn scar in the Aude region](https://eu-space.europa.eu/components/earth-observation-copernicus/image-of-day/burn-scar-aude-region-france)
 - [Copernicus — Wildfire near Bizanet](https://eu-space.europa.eu/components/earth-observation-copernicus/image-of-day/wildfire-near-bizanet-france)
 - [Reporterre — Après 23 jours, l'incendie dans l'Aude est éteint](https://reporterre.net/Apres-23-jours-l-incendie-dans-l-Aude-est-eteint)
+- Breiman, L. (2001). *Random Forests.* Machine Learning, 45, 5–32.
+- [Blick — La vigne, un coupe-feu naturel qui s'estompe dans les Corbières](https://www.blick.ch/fr/lifestyle/food/vin/la-vigne-un-coupe-feu-naturel-qui-sestompe-dans-les-corbieres-id21158423.html)
+- [Registre parcellaire graphique (RPG) — IGN / ASP](https://geoservices.ign.fr/rpg)
 
 ---
 
